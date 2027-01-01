@@ -247,7 +247,7 @@ export default class SmartELifeClient {
     private reportedUncomparableDeviceList = false;
 
     /** See `lightDetails()`. Refilled by every `fetchDevices()`. */
-    private renderedLightDetails: { deviceId: string, name: string, room: string, value: string }[] = [];
+    private renderedLightDetails: { deviceId: string, name: string, room: string, value: string, status?: string }[] = [];
 
     private readonly ws?: WebSocketScheduler;
     private readonly listeners: ListenerInfo[] = [];
@@ -1546,13 +1546,13 @@ export default class SmartELifeClient {
      * and it can do so without a WebSocket, which the wizard has none of. Kept beside the
      * devices rather than on them, because none of it belongs in the configuration.
      */
-    lightDetails(): { deviceId: string, name: string, room: string, value: string }[] {
+    lightDetails(): { deviceId: string, name: string, room: string, value: string, status?: string }[] {
         return this.renderedLightDetails;
     }
 
-    async fetchDevices(): Promise<DeviceFetchResult> {
+    async fetchDevices(forceFetch = false): Promise<DeviceFetchResult> {
         this.renderedLightDetails = [];
-        const page = await this.fetchRenderedPage();
+        const page = await this.fetchRenderedPage(forceFetch);
         if(page.household === HouseholdAttribution.FOREIGN || !page.deviceList) {
             // Failure is reported as what it is rather than as an empty household -
             // the wizard decides what to do with it, and must not mistake it for
@@ -1604,6 +1604,7 @@ export default class SmartELifeClient {
                     this.renderedLightDetails.push({
                         deviceId: device["uid"], name, room,
                         value: device["operation"]?.["value"] || "",
+                        status: device["operation"]?.["status"],
                     });
                 }
             }

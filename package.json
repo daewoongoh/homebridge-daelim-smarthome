@@ -22,7 +22,8 @@
     "refresh-daelim": "node complexes/daelim/index.js",
     "refresh-smart-elife": "node complexes/smart-elife/index.js",
     "interface": "node homebridge-ui/server.js",
-    "deployPi": "npm run build && python3 scripts/deploy.py"
+    "deployPi": "npm run build && python3 scripts/deploy.py",
+    "dashboard": "npm run build && node dashboard/server.cjs"
   },
   "author": "OrigamiDream <hello@origamidream.me>",
   "engines": {
@@ -44,6 +45,7 @@
     "@types/ws": "8.18.1",
     "canvas": "3.2.1",
     "homebridge": "2.5.1",
+    "lucide": "^1.98.0",
     "rimraf": "6.1.4",
     "typescript": "6.0.3"
   },

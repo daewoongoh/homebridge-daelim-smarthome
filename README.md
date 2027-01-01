@@ -1,3 +1,9 @@
+# 온집 · Smart eLife 조명 대시보드
+
+[설치와 사용 방법](dashboard/README.md) · Node.js 24에서 `npm ci --ignore-scripts` 실행 후 `npm run dashboard`로 시작하세요.
+
+---
+
 <p align="center">
   <img alt="logo" src="https://github.com/OrigamiDream/homebridge-daelim-smarthome/blob/main/branding/smarthome+homebridge.png?raw=true" height="140px">
 </p>

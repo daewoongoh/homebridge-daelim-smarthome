@@ -34,3 +34,4 @@ docker-compose.yaml
 
 # Keep runtime assets, but drop generator scripts
 assets/*.js
+/dashboard/
