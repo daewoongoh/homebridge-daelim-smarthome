@@ -14,6 +14,9 @@ const routes = new Map([
   ["/login/checkWallpadAuth.ajax", "POST"],
   ["/main/home.do", "GET"],
   ["/device/control/all.ajax", "POST"],
+  ["/device/control.ajax", "POST"],
+  ["/common/data.ajax", "POST"],
+  ["/controls/vent.do", "POST"],
 ]);
 let authorized = false,
   calls = [],
@@ -63,6 +66,21 @@ const mock = async (url, opts) => {
         'var creds={roomKey:"dummy-room",userKey:"dummy-user",accessToken:"dummy-token"};var _deviceListByType = ' +
           JSON.stringify([
             {
+              type: "vent",
+              devices: [
+                {
+                  uid: "fixturevent",
+                  device_name: "vent",
+                  location_name: "room",
+                  operation: {
+                    status: "on",
+                    mode: "manual",
+                    wind_speed: "low",
+                  },
+                },
+              ],
+            },
+            {
               type: "light",
               devices: [
                 {
@@ -76,6 +94,15 @@ const mock = async (url, opts) => {
           ]) +
           ";",
       );
+    case "/controls/vent.do":
+      return new fetch.Response(
+        'fixturevent <button class="mode_btn" data-val="manual"><span>환기</span></button>',
+      );
+    case "/device/control.ajax":
+      assert.equal(JSON.parse(opts.body).operation.wind_speed, "high");
+      return json({ result: true });
+    case "/common/data.ajax":
+      return json({ result: { status: "000" } });
     case "/device/control/all.ajax":
       if (rejected) return new fetch.Response("dummy-error", { status: 401 });
       power = JSON.parse(opts.body).control;
@@ -119,6 +146,18 @@ test("dashboard accepts only exact routes and never logs payloads", async (t) =>
   await h.run("confirm", b);
   const view = await h.run("switch", b);
   assert.equal(view.lights[0].on, true);
+  const vent = view.devices.find((d) => d.type === "vent");
+  await h.run("control", {
+    revision: b.revision,
+    device: vent.id,
+    field: "wind",
+    value: "high",
+    confirm: true,
+  });
+  t.mock.method(h.lift, "watch", () => {});
+  await assert.rejects(h.run("lift", b));
+  const response = await h.run("lift", { ...b, confirm: true });
+  assert.ok(response.lift.wait > 0);
   assert.deepEqual(new Set(calls), new Set(routes.keys()));
   const n = calls.length;
   for (const url of [

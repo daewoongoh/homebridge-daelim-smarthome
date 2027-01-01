@@ -24,17 +24,30 @@ class UserError extends Error {}
 function check(ok, msg) {
   if (!ok) throw new UserError(msg);
 }
+const { inventory, control, Lift } = require("./devices.cjs");
 class Home {
+  lift = new Lift();
+  devices = [];
   phase = "demo";
   lights = [];
   clear() {
+    this.lift.stop();
+    this.lift = new Lift();
+    this.devices = [];
+    this.keys = this.targets = undefined;
     if (this.config) this.config.password = "";
     this.revision = this.client = this.config = this.ids = undefined;
     this.lights = [];
     this.phase = "demo";
   }
   snapshot() {
-    return { phase: this.phase, lights: this.lights, revision: this.revision };
+    return {
+      devices: this.devices,
+      lift: this.lift.snapshot(),
+      phase: this.phase,
+      lights: this.lights,
+      revision: this.revision,
+    };
   }
   async refresh() {
     const result = await this.client.fetchDevices(true);
@@ -47,9 +60,10 @@ class Home {
       (d) => d.deviceType === DeviceType.LIGHT,
     );
     check(
-      devices.length,
-      "조회된 조명이 없습니다. 앱에서 조명 목록을 확인해 주세요.",
+      result.devices.length,
+      "조회된 기기가 없습니다. 앱에서 기기 목록을 확인해 주세요.",
     );
+    inventory(this, result, initial, check);
     const details = new Map(
       this.client.lightDetails().map((d) => [d.deviceId, d]),
     );
@@ -87,7 +101,17 @@ class Home {
     }));
   }
   async run(action, b, assertActive = () => {}) {
-    if (["confirm", "switch", "refresh"].includes(action))
+    if (
+      [
+        "confirm",
+        "switch",
+        "refresh",
+        "control",
+        "lift",
+        "watch",
+        "events",
+      ].includes(action)
+    )
       check(
         b.revision === this.revision,
         "연결이 변경되었습니다. 페이지를 다시 여세요.",
@@ -152,7 +176,33 @@ class Home {
     } else if (action === "confirm") {
       check(this.phase === "review", "먼저 조명 목록을 확인하세요.");
       await this.refresh();
+      await this.client.dashboardModes();
+      await this.refresh();
+      assertActive();
       this.phase = "live";
+    } else if (["control", "lift", "watch", "events"].includes(action)) {
+      check(this.phase === "live", "연결을 확인하세요.");
+      if (action === "events") return { lift: this.lift.snapshot() };
+      if (action === "watch") this.lift.watch(this.client);
+      else {
+        await this.refresh();
+        assertActive();
+        if (action === "lift") {
+          check(b.confirm === true, "호출 확인이 필요합니다.");
+          try {
+            this.lift.watch(this.client);
+          } catch {}
+          await this.lift.call(this.client, check);
+        } else {
+          check(b.confirm === true, "제어 확인이 필요합니다.");
+          check(
+            (await control(this, b, check)) === true,
+            "제어 결과를 확인하지 못했습니다. 새로고침하세요.",
+          );
+          await sleep(1300);
+          await this.refresh();
+        }
+      }
     } else if (action === "refresh" || action === "switch") {
       check(this.phase === "live", "연결을 확인해 주세요.");
       if (action === "switch") {
@@ -192,6 +242,7 @@ const files = {
   "/": "index.html",
   "/style.css": "style.css",
   "/app.js": "app.js",
+  "/devices.js": "devices.js",
   "/plan.js": "plan.js",
   "/icons.js": "../../node_modules/lucide/dist/umd/lucide.min.js",
 };
@@ -330,7 +381,7 @@ const server = http.createServer(async (req, res) => {
     if (action === "disconnect") invalidate();
     else {
       // Background polling must not keep an unattended browser signed in.
-      if (action !== "state" && action !== "refresh")
+      if (!["state", "refresh", "events"].includes(action))
         session.lastAction = Date.now();
       if (["login", "verify", "confirm"].includes(action)) {
         if (result.phase === "live")

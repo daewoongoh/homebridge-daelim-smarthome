@@ -81,7 +81,9 @@ function render() {
         " 켜짐</span>"
       : page === "lights"
         ? "전체 조명"
-        : "활동 기록";
+        : page === "devices"
+          ? "기기 제어"
+          : "활동 기록";
   $("badge").innerHTML = "<b></b>" + (isLive() ? "연결됨" : "데모 모드");
   $("badge").className = isLive() ? "connected" : "";
   $("account").innerHTML =
@@ -89,6 +91,7 @@ function render() {
     (isLive() ? "연결 해제" : "내 집 연결");
   $("sync").textContent = isLive() ? updated + " 조회" : "";
   $("refresh").hidden = !isLive();
+  $("off").hidden = page === "devices" || page === "history";
   $("off").disabled = !lit;
   $("foot").textContent = isLive()
     ? "30초마다 상태 조회"
@@ -115,7 +118,7 @@ function render() {
       '<article class="summary"><div class="head"><h2>조명 현황</h2>' +
       icon("lightbulb") +
       '</div><div class="dial" style="--ratio:' +
-      (lit / all.length) * 360 +
+      (lit / Math.max(1, all.length)) * 360 +
       'deg"><div><strong>' +
       lit +
       "</strong> / " +
@@ -137,6 +140,21 @@ function render() {
       list +
       "</article></div>" +
       controls;
+    body =
+      '<article class="lift" id="lift">' +
+      liftCard() +
+      "</article>" +
+      body
+        .replace('data-page="history"', 'data-page="devices"')
+        .replace("최근 기록", "기기 제어");
+  } else if (page === "devices") {
+    body =
+      '<article class="lift" id="lift">' +
+      liftCard() +
+      '</article><div class="appliances">' +
+      (devices().map(panel).join("") ||
+        "<p>추가로 제어할 기기가 없습니다.</p>") +
+      "</div>";
   } else if (page === "lights") {
     body =
       '<div class="filters">' +
@@ -177,7 +195,7 @@ function render() {
             "</time></div>",
         )
         .join("") ||
-        "<p>이 화면에서 조작한 조명 기록이 여기에 표시됩니다.</p>") +
+        "<p>이 화면에서 조작한 기기 기록이 여기에 표시됩니다.</p>") +
       "</article>";
   }
   $("content").innerHTML = body;
@@ -256,9 +274,9 @@ async function session(action, data) {
     );
   if (state.phase === "review")
     return modal(
-      "우리 집 조명 확인",
-      '<p>등록한 세대의 조명 목록과 일치할 때만 제어를 시작하세요.</p><div class="review">' +
-        state.lights
+      "우리 집 기기 확인",
+      '<p>등록한 세대의 기기 목록과 일치할 때만 제어를 시작하세요.</p><div class="review">' +
+        [...state.lights, ...state.devices.filter((d) => d.type !== "light")]
           .map((l) => "<div>" + esc(l.room) + " · " + esc(l.name) + "</div>")
           .join("") +
         "</div>",
@@ -267,6 +285,8 @@ async function session(action, data) {
     );
   closeModal();
   if (before !== isLive()) {
+    watching = false;
+    lastArrival = 0;
     historyList = [];
     page = "home";
     filter = "전체";
@@ -376,6 +396,7 @@ document.addEventListener("click", (e) => {
     filter = f;
     render();
   }
+  handleDevices(b);
   if (mode) group(mode);
   if (id !== undefined) {
     const l = items()[+id];

@@ -376,6 +376,22 @@ export default class SmartELifeClient {
         });
     }
 
+    private dashboardState = new Map<string, Record<string, unknown>>();
+
+    dashboardOperation(device: Device) {
+        return this.dashboardState.get(device.deviceType + ":" + device.deviceId) || {};
+    }
+
+    async dashboardModes() {
+        if(this.dashboard) await this.refreshVentModes();
+    }
+
+    dashboardSocketHeaders() {
+        if(!this.dashboard || !this.jsessionId) throw new Error("No dashboard session");
+        return {Origin: "https://smartelife.apt.co.kr", "User-Agent": Utils.SMART_ELIFE_USER_AGENT,
+            Cookie: "JSESSIONID=" + this.jsessionId};
+    }
+
     public static createForDashboard(log: LoggerBase, config: SmartELifeConfig) {
         return new SmartELifeClient(log, config, undefined, false, true);
     }
@@ -388,6 +404,9 @@ export default class SmartELifeClient {
         "POST https://smartelife.apt.co.kr/login/checkWallpadAuth.ajax",
         "GET https://smartelife.apt.co.kr/main/home.do",
         "POST https://smartelife.apt.co.kr/device/control/all.ajax",
+        "POST https://smartelife.apt.co.kr/device/control.ajax",
+        "POST https://smartelife.apt.co.kr/common/data.ajax",
+        "POST https://smartelife.apt.co.kr/controls/vent.do",
     ]);
 
     public static createForUI(log: Logging | LoggerBase, config: SmartELifeConfig) {
@@ -1081,7 +1100,7 @@ export default class SmartELifeClient {
      * whose read fails has no mode switches for the lifetime of the process.
      */
     private async refreshVentModes() {
-        const attempts = 3;
+        const attempts = this.dashboard ? 1 : 3;
         const vents = (this.config.devices || [])
             .filter((device) => device.deviceType === DeviceType.VENT && !device.disabled);
         for(const vent of vents) {
@@ -1543,6 +1562,7 @@ export default class SmartELifeClient {
     }
 
     async fetchDevices(forceFetch = false): Promise<DeviceFetchResult> {
+        this.dashboardState.clear();
         this.renderedLightDetails = [];
         const page = await this.fetchRenderedPage(forceFetch);
         if(page.household === HouseholdAttribution.FOREIGN || !page.deviceList) {
@@ -1586,6 +1606,7 @@ export default class SmartELifeClient {
                     name = "쿡탑";
                 }
                 const room = device["location_name"];
+                if(this.dashboard) this.dashboardState.set(deviceType + ":" + device["uid"], device["operation"] || {});
                 const displayName = `${room} ${name}`;
                 fetchedDevices.push({
                     displayName, name, deviceType,
