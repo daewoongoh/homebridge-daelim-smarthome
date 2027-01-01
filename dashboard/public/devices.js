@@ -289,6 +289,7 @@ function handleDevices(b) {
 setInterval(() => {
   if (
     !isLive() ||
+    videoOpen ||
     !(watching || state.lift.watching || state.lift.wait) ||
     busy ||
     document.hidden

@@ -8,6 +8,10 @@ const fetch = require("node-fetch");
 // No remote connection or actual account is used.
 const base = "https://smartelife.apt.co.kr";
 const routes = new Map([
+  ["/monitoring/getAirList.ajax", "POST"],
+  ["/common/updatePushToken.ajax", "POST"],
+  ["/mypage/pushList.ajax", "POST"],
+  ["/mypage/pushSetting.ajax", "POST"],
   ["/common/nativeToken.ajax", "POST"],
   ["/login.ajax", "POST"],
   ["/login/callWallpadAuth.ajax", "POST"],
@@ -36,6 +40,16 @@ const mock = async (url, opts) => {
   assert.equal(opts.agent.options.rejectUnauthorized, true);
   const json = (data) => new fetch.Response(JSON.stringify(data));
   switch (path) {
+    case "/monitoring/getAirList.ajax":
+      return json({ data: { list: [{ temp: 22, humi: 53 }] } });
+    case "/mypage/pushList.ajax":
+      return json({
+        result: { status: "000" },
+        data: { list: [{ item: "push_car", is_use: "n" }] },
+      });
+    case "/common/updatePushToken.ajax":
+    case "/mypage/pushSetting.ajax":
+      return json({ result: { status: "000" } });
     case "/common/nativeToken.ajax":
       return json({ value: "dummy-csrf" });
     case "/login.ajax":
@@ -158,6 +172,21 @@ test("dashboard accepts only exact routes and never logs payloads", async (t) =>
   await assert.rejects(h.run("lift", b));
   const response = await h.run("lift", { ...b, confirm: true });
   assert.ok(response.lift.wait > 0);
+  await assert.rejects(h.run("videoStart", b));
+  await assert.rejects(h.run("pushStart", b));
+  const air = await h.run("air", b);
+  assert.equal(air.monitor.air[0].temp, 22);
+  let receiver, received;
+  await h.client.dashboardNotifications(
+    {
+      connect: async () => {},
+      onNotification: (fn) => (receiver = fn),
+      fcmToken: "dummy-push",
+    },
+    (kind) => (received = kind),
+  );
+  receiver({ message: { data: { data4: "58" } } });
+  assert.equal(received, "5-46");
   assert.deepEqual(new Set(calls), new Set(routes.keys()));
   const n = calls.length;
   for (const url of [

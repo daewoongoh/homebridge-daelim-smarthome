@@ -201,6 +201,9 @@ export default class OnePassClient {
             throw new Error(`Complex ${this.config.complexCode || complexKey} is not served by One Pass.`);
         }
         this.log.debug("One Pass complex: %s (%s)", complex.name, complex.domain);
+        if(complex.domain && !/^[a-z0-9-]+\.uasis\.com$/i.test(complex.domain)) {
+            throw new Error("Unexpected One Pass domain");
+        }
         return complex.domain || complex.ip;
     }
 

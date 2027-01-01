@@ -407,6 +407,10 @@ export default class SmartELifeClient {
         "POST https://smartelife.apt.co.kr/device/control.ajax",
         "POST https://smartelife.apt.co.kr/common/data.ajax",
         "POST https://smartelife.apt.co.kr/controls/vent.do",
+        "POST https://smartelife.apt.co.kr/monitoring/getAirList.ajax",
+        "POST https://smartelife.apt.co.kr/common/updatePushToken.ajax",
+        "POST https://smartelife.apt.co.kr/mypage/pushList.ajax",
+        "POST https://smartelife.apt.co.kr/mypage/pushSetting.ajax",
     ]);
 
     public static createForUI(log: Logging | LoggerBase, config: SmartELifeConfig) {
@@ -936,6 +940,39 @@ export default class SmartELifeClient {
     private reportPushListenerFailure(pushType: PushType, e: unknown) {
         this.log.error("Push listener for %s failed: %s", pushType.toString(), (e as Error)?.message || e);
         this.log.debug("Push listener failure: %s", (e as Error)?.stack || "no stack available");
+    }
+
+    async dashboardNotifications(push: PushReceiver, emit: (kind: PushType, text: string) => void) {
+        if(!this.dashboard) throw new Error("Dashboard session required");
+        push.onNotification(({message}) => {
+            const title = message.notification?.title;
+            const body = message.notification?.body;
+            const type = this.parsePushType(message.data, title, body);
+            if(type !== PushType.UNKNOWN) emit(type, String(body || title || "").slice(0,180));
+        });
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const connection = push.connect();
+        try {
+            await Promise.race([connection, new Promise<never>((_,reject) => {
+                timeout = setTimeout(() => reject(new Error("Push connection timeout")), 20000);
+            })]);
+        } catch(error) {
+            // Registration may still be waiting for Firebase after the dashboard gives up.
+            void connection.then(() => push.destroy(), () => {});
+            throw error;
+        } finally {
+            clearTimeout(timeout);
+        }
+        const token = this.getAccessToken();
+        if(!token || !push.fcmToken) throw new Error("Push registration unavailable");
+        await this.fetchJson(this.baseUrl + "/common/updatePushToken.ajax", {
+            method:"POST", headers:{...this.httpHeaders, "_csrf":await this.getCsrfToken()},
+            body:JSON.stringify({Authorization:"Bearer " + token, push_token:push.fcmToken}),
+        });
+        const items = await this.checkPushSettings();
+        if(!items.length || !await this.setPushActive(items, [PushItemKind.CAR, PushItemKind.DOOR, PushItemKind.DOOR_LOCK])) {
+            throw new Error("Push settings unavailable");
+        }
     }
 
     private async configurePushNotification() {

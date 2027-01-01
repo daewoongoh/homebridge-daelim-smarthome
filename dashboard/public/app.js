@@ -83,7 +83,9 @@ function render() {
         ? "전체 조명"
         : page === "devices"
           ? "기기 제어"
-          : "활동 기록";
+          : page === "monitor"
+            ? "생활 · 알림"
+            : "활동 기록";
   $("badge").innerHTML = "<b></b>" + (isLive() ? "연결됨" : "데모 모드");
   $("badge").className = isLive() ? "connected" : "";
   $("account").innerHTML =
@@ -91,7 +93,8 @@ function render() {
     (isLive() ? "연결 해제" : "내 집 연결");
   $("sync").textContent = isLive() ? updated + " 조회" : "";
   $("refresh").hidden = !isLive();
-  $("off").hidden = page === "devices" || page === "history";
+  $("off").hidden =
+    page === "devices" || page === "history" || page === "monitor";
   $("off").disabled = !lit;
   $("foot").textContent = isLive()
     ? "30초마다 상태 조회"
@@ -155,6 +158,8 @@ function render() {
       (devices().map(panel).join("") ||
         "<p>추가로 제어할 기기가 없습니다.</p>") +
       "</div>";
+  } else if (page === "monitor") {
+    body = monitorPage();
   } else if (page === "lights") {
     body =
       '<div class="filters">' +
@@ -214,6 +219,7 @@ async function request(action, data = {}) {
   });
   const obj = await r.json();
   if (r.status === 401) {
+    resetMonitor();
     state = { phase: "demo" };
     historyList = [];
     closeModal();
@@ -285,6 +291,7 @@ async function session(action, data) {
     );
   closeModal();
   if (before !== isLive()) {
+    resetMonitor();
     watching = false;
     lastArrival = 0;
     historyList = [];
@@ -309,6 +316,10 @@ $("account").onclick = () =>
         (d) => session("login", d),
       );
 function cancel() {
+  if (videoOpen) {
+    stopViewer();
+    return;
+  }
   if (busy) return;
   if (["pin", "review"].includes(state.phase)) run(() => session("disconnect"));
   else closeModal();
@@ -397,6 +408,7 @@ document.addEventListener("click", (e) => {
     render();
   }
   handleDevices(b);
+  handleMonitor(b);
   if (mode) group(mode);
   if (id !== undefined) {
     const l = items()[+id];

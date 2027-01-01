@@ -25,12 +25,27 @@ function check(ok, msg) {
   if (!ok) throw new UserError(msg);
 }
 const { inventory, control, Lift } = require("./devices.cjs");
+const { Monitor } = require("./monitor.cjs");
+const monitorActions = [
+  "air",
+  "visitors",
+  "photo",
+  "pushStart",
+  "pushStop",
+  "notices",
+  "videoStart",
+  "frame",
+  "videoStop",
+];
 class Home {
+  monitor = new Monitor(logger);
   lift = new Lift();
   devices = [];
   phase = "demo";
   lights = [];
   clear() {
+    this.monitor.close();
+    this.monitor = new Monitor(logger);
     this.lift.stop();
     this.lift = new Lift();
     this.devices = [];
@@ -42,6 +57,7 @@ class Home {
   }
   snapshot() {
     return {
+      monitor: this.monitor.snapshot(),
       devices: this.devices,
       lift: this.lift.snapshot(),
       phase: this.phase,
@@ -64,6 +80,7 @@ class Home {
       "조회된 기기가 없습니다. 앱에서 기기 목록을 확인해 주세요.",
     );
     inventory(this, result, initial, check);
+    this.monitor.doorsFrom(this.client, result.devices);
     const details = new Map(
       this.client.lightDetails().map((d) => [d.deviceId, d]),
     );
@@ -110,6 +127,7 @@ class Home {
         "lift",
         "watch",
         "events",
+        ...monitorActions,
       ].includes(action)
     )
       check(
@@ -180,6 +198,31 @@ class Home {
       await this.refresh();
       assertActive();
       this.phase = "live";
+    } else if (monitorActions.includes(action)) {
+      check(this.phase === "live", "세대 연결을 확인하세요.");
+      const m = this.monitor;
+      if (action === "notices") return m.snapshot();
+      if (action === "frame") {
+        check(m.decoder, "영상이 종료되었습니다.");
+        m.heartbeat();
+        return { frame: m.frame || null };
+      }
+      if (action === "videoStop") m.stopVideo();
+      else if (action === "pushStop") m.stopPush();
+      else {
+        if (["videoStart", "pushStart"].includes(action))
+          check(b.confirm === true, "연결 확인이 필요합니다.");
+        await this.refresh();
+        assertActive();
+        if (action === "air") await m.readAir(this.client);
+        if (action === "pushStart") await m.enable(this.client);
+        if (action === "visitors")
+          return { visitors: await m.list(this.client) };
+        if (action === "photo")
+          return { image: await m.photo(this.client, b.id) };
+        if (action === "videoStart")
+          await m.start(this.client, this.config.username, check);
+      }
     } else if (["control", "lift", "watch", "events"].includes(action)) {
       check(this.phase === "live", "연결을 확인하세요.");
       if (action === "events") return { lift: this.lift.snapshot() };
@@ -242,6 +285,7 @@ const files = {
   "/": "index.html",
   "/style.css": "style.css",
   "/app.js": "app.js",
+  "/monitor.js": "monitor.js",
   "/devices.js": "devices.js",
   "/plan.js": "plan.js",
   "/icons.js": "../../node_modules/lucide/dist/umd/lucide.min.js",
@@ -269,7 +313,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   );
   res.setHeader("X-Content-Type-Options", "nosniff");
   if (req.headers.host !== host) return end(403, {});
@@ -381,7 +425,7 @@ const server = http.createServer(async (req, res) => {
     if (action === "disconnect") invalidate();
     else {
       // Background polling must not keep an unattended browser signed in.
-      if (!["state", "refresh", "events"].includes(action))
+      if (!["state", "refresh", "events", "frame", "notices"].includes(action))
         session.lastAction = Date.now();
       if (["login", "verify", "confirm"].includes(action)) {
         if (result.phase === "live")
