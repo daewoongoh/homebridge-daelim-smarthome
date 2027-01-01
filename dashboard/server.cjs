@@ -27,6 +27,12 @@ function check(ok, msg) {
 class Home {
   phase = "demo";
   lights = [];
+  clear() {
+    if (this.config) this.config.password = "";
+    this.revision = this.client = this.config = this.ids = undefined;
+    this.lights = [];
+    this.phase = "demo";
+  }
   snapshot() {
     return { phase: this.phase, lights: this.lights, revision: this.revision };
   }
@@ -80,16 +86,14 @@ class Home {
       id: index,
     }));
   }
-  async run(action, b) {
+  async run(action, b, assertActive = () => {}) {
     if (["confirm", "switch", "refresh"].includes(action))
       check(
         b.revision === this.revision,
         "연결이 변경되었습니다. 페이지를 다시 여세요.",
       );
     if (action === "disconnect") {
-      this.revision = this.client = this.config = this.ids = undefined;
-      this.lights = [];
-      this.phase = "demo";
+      this.clear();
     } else if (action === "login" || action === "verify") {
       if (action === "login") {
         check(
@@ -109,7 +113,7 @@ class Home {
           version: Utils.currentSemanticVersion(),
           wallpadVersion: WALLPAD_VERSION_3_0,
         };
-        this.client = Client.createForUI(logger, this.config);
+        this.client = Client.createForDashboard(logger, this.config);
       } else {
         check(
           this.phase === "pin" && typeof b.pin === "string" && b.pin.trim(),
@@ -121,7 +125,13 @@ class Home {
           "월패드 인증번호를 확인해 주세요.",
         );
       }
-      const code = await this.client.signIn();
+      assertActive();
+      let code;
+      try {
+        code = await this.client.signIn();
+      } finally {
+        if (code !== C.UNCERTIFIED_WALLPAD) this.config.password = "";
+      }
       if (code === C.UNCERTIFIED_WALLPAD) {
         this.phase = "pin";
         return this.snapshot();
@@ -132,7 +142,6 @@ class Home {
           ? "이메일과 비밀번호를 확인해 주세요."
           : "로그인에 실패했습니다. 앱에서 계정과 세대 등록을 확인하세요.",
       );
-      this.config.password = "";
       this.phase = "loading";
       try {
         await this.refresh();
@@ -149,6 +158,7 @@ class Home {
       if (action === "switch") {
         const { ids, on } = b;
         await this.refresh();
+        assertActive();
         check(
           typeof on === "boolean" &&
             Array.isArray(ids) &&
@@ -186,10 +196,20 @@ const files = {
   "/icons.js": "../../node_modules/lucide/dist/umd/lucide.min.js",
 };
 const sessions = new Map();
+const MINUTE = 60000;
+const expiredMessage = "연결 시간이 지났습니다. 다시 연결하세요.";
+const cookie = "onhome";
+function expired(s) {
+  const now = Date.now();
+  return now >= s.deadline || now - s.lastAction >= 30 * MINUTE;
+}
+function destroy(id) {
+  sessions.get(id)?.home.clear();
+  sessions.delete(id);
+}
 setInterval(() => {
-  for (const [id, s] of sessions)
-    if (Date.now() - s.time > 1800000 && !s.busy) sessions.delete(id);
-}, 60000).unref();
+  for (const [id, s] of sessions) if (!s.busy && expired(s)) destroy(id);
+}, 1000).unref();
 const server = http.createServer(async (req, res) => {
   const end = (status, data) => {
     res.statusCode = status;
@@ -220,23 +240,58 @@ const server = http.createServer(async (req, res) => {
     !req.url.startsWith("/api/")
   )
     return end(403, {});
-  let id = req.headers.cookie?.match(/(?:^|; )onhome=([\w-]+)/)?.[1];
+  // Loopback cookies alone are not isolated by port. Pair with a per-tab nonce.
+  const nonce = req.headers["x-onhome-tab"];
+  if (typeof nonce !== "string" || !/^[-a-f0-9]{36}$/.test(nonce))
+    return end(403, {});
   const action = req.url.slice(5);
-  if (!sessions.has(id)) {
-    if (action !== "state" && action !== "login" && action !== "disconnect")
-      return end(401, { error: "연결 시간이 지났습니다. 다시 연결하세요." });
-    id = randomUUID();
-    sessions.set(id, { home: new Home() });
+  const id = req.headers.cookie?.match(/(?:^|; )onhome=([\w-]+)/)?.[1];
+  const setCookie = (value, ttl) =>
     res.setHeader(
       "Set-Cookie",
-      "onhome=" + id + "; Path=/api; HttpOnly; SameSite=Strict",
+      cookie +
+        "=" +
+        value +
+        "; Path=/api; HttpOnly; SameSite=Strict; Max-Age=" +
+        ttl,
     );
+  let session = sessions.get(id);
+  if (session && !session.busy && expired(session)) {
+    destroy(id);
+    session = undefined;
   }
-  const session = sessions.get(id);
-  if (session.busy)
+  if (session && session.nonce !== nonce) {
+    if (action === "state") return end(200, new Home().snapshot());
+    return end(409, {
+      error: "다른 탭에서 이미 연결했습니다. 기존 탭에서 연결을 해제하세요.",
+    });
+  }
+  if (session?.busy)
     return end(409, { error: "처리 중입니다. 잠시 후 다시 시도하세요." });
+
+  if (!session) {
+    if (action === "disconnect" || action === "state") {
+      setCookie("", 0);
+      return end(200, new Home().snapshot());
+    }
+    if (action !== "login") return end(401, { error: expiredMessage });
+    if (sessions.size >= 32)
+      return end(429, { error: "연결이 너무 많습니다." });
+    session = {
+      home: new Home(),
+      nonce,
+      attempts: 0,
+      lastAction: Date.now(),
+      deadline: Date.now() + 3 * MINUTE,
+    };
+  } else if (action === "login")
+    return end(409, { error: "기존 연결을 해제한 후 시도하세요." });
+  const invalidate = () => {
+    destroy(id);
+    session.home.clear();
+    setCookie("", 0);
+  };
   session.busy = true;
-  session.time = Date.now();
   try {
     let data = "";
     req.setEncoding("utf8");
@@ -244,10 +299,66 @@ const server = http.createServer(async (req, res) => {
       data += chunk;
       check(data.length <= 8192, "요청이 너무 큽니다.");
     }
-    end(200, await session.home.run(action, JSON.parse(data)));
+    const body = JSON.parse(data);
+    data = "";
+    if (expired(session)) {
+      invalidate();
+      return end(401, { error: expiredMessage });
+    }
+    if (action === "verify") {
+      if (session.home.phase !== "pin")
+        return end(409, { error: "인증 요청을 확인하세요." });
+      session.attempts++;
+    }
+    const result = await session.home.run(action, body, () => {
+      check(!expired(session), expiredMessage);
+    });
+    if (expired(session)) {
+      invalidate();
+      return end(401, { error: expiredMessage });
+    }
+    if (
+      action === "verify" &&
+      result.phase === "pin" &&
+      session.attempts >= 3
+    ) {
+      invalidate();
+      return end(401, {
+        error: "인증 횟수를 초과했습니다. 다시 로그인하세요.",
+      });
+    }
+    if (action === "disconnect") invalidate();
+    else {
+      // Background polling must not keep an unattended browser signed in.
+      if (action !== "state" && action !== "refresh")
+        session.lastAction = Date.now();
+      if (["login", "verify", "confirm"].includes(action)) {
+        if (result.phase === "live")
+          session.deadline = Date.now() + 8 * 60 * MINUTE;
+        else if (result.phase === "review")
+          session.deadline = Date.now() + 5 * MINUTE;
+        sessions.delete(id);
+        const next = randomUUID();
+        sessions.set(next, session);
+        setCookie(next, Math.ceil((session.deadline - Date.now()) / 1000));
+      }
+    }
+    end(200, result);
   } catch (e) {
-    if (action === "login" && session.home.phase !== "live")
-      session.home = new Home();
+    if (expired(session)) {
+      invalidate();
+      return end(401, { error: expiredMessage });
+    }
+    if (action === "login") invalidate();
+    if (
+      action === "verify" &&
+      (session.attempts >= 3 || !session.home.config?.password)
+    ) {
+      invalidate();
+      return end(401, {
+        error: "인증을 완료하지 못했습니다. 다시 로그인하세요.",
+      });
+    }
     end(400, {
       error:
         e instanceof UserError
@@ -258,6 +369,8 @@ const server = http.createServer(async (req, res) => {
     session.busy = false;
   }
 });
+server.requestTimeout = 15000;
+server.headersTimeout = 10000;
 if (require.main === module)
   server.listen(4317, "127.0.0.1", () => console.log("http://" + host));
 module.exports = { Home, server };

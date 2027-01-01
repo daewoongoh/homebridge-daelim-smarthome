@@ -183,17 +183,22 @@ function render() {
   $("content").innerHTML = body;
   drawIcons();
 }
+// Independent of the HttpOnly cookie. Never put account credentials in browser storage.
+const tabNonce = sessionStorage.getItem("onhome-tab") || crypto.randomUUID();
+sessionStorage.setItem("onhome-tab", tabNonce);
 async function request(action, data = {}) {
   const r = await fetch("/api/" + action, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    mode: "same-origin",
+    redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Onhome-Tab": tabNonce },
     body: JSON.stringify({ ...data, revision: state.revision }),
   });
   const obj = await r.json();
   if (r.status === 401) {
     state = { phase: "demo" };
     historyList = [];
-    dialog.close();
+    closeModal();
     render();
   }
   if (!r.ok) throw Error(obj.error || "연결을 확인해 주세요.");
@@ -227,6 +232,9 @@ function modal(title, content, ok, submit) {
   $("form").onsubmit = (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
+    e.target
+      .querySelectorAll('input[type="password"],input[name="pin"]')
+      .forEach((input) => (input.value = ""));
     run(() => submit(data));
   };
   if (!dialog.open) dialog.showModal();
@@ -242,7 +250,7 @@ async function session(action, data) {
   if (state.phase === "pin")
     return modal(
       "월패드 인증",
-      '<p>월패드에 표시된 인증번호를 입력하세요.</p><input name="pin" aria-label="인증번호" placeholder="인증번호" autocomplete="one-time-code" required>',
+      '<p>로그인 시작 후 3분 안에 월패드 인증번호를 입력하세요. 3회 실패하면 다시 로그인해야 합니다.</p><input name="pin" aria-label="인증번호" placeholder="인증번호" autocomplete="one-time-code" required>',
       "인증하기",
       (d) => session("verify", d),
     );

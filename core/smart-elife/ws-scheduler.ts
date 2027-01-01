@@ -176,7 +176,6 @@ export default class WebSocketScheduler {
             }
 
             await new Promise<void>((resolve, reject) => {
-                this.log.debug(`[WebSocket] :: Send :: ${JSON.stringify(payload)}`);
                 beforeSend?.();
                 ws.send(JSON.stringify(payload), (err?: Error) => {
                     if(err) {
@@ -285,7 +284,7 @@ export default class WebSocketScheduler {
 
                 ws.on("open", () => {
                     this.wsReconnectAttempt = 0;
-                    this.log.info(`[WebSocket] connected: ${url}`);
+                    this.log.info(`[WebSocket] connected`);
                     void this.injector.onOpen(this.client).catch((e) => {
                         this.log.warn(`[WebSocket] post-connect initialization failed: ${(e as any)?.message || e}`);
                     });
@@ -318,10 +317,10 @@ export default class WebSocketScheduler {
                             // string misreports trimmed whitespace and invalid UTF-8.
                             const wireBytes = WebSocketScheduler.wsRawDataByteLength(data);
                             this.log.warn(`[WebSocket] discarded a frame that is not JSON: `
-                                + `${wireBytes} byte(s), ${JSON.stringify(text.slice(0, 160))}`);
+                                + `${wireBytes} byte(s)`);
                         }
                         this.log.debug(`[WebSocket] discarded a frame that is not JSON `
-                            + `(${this.wsNonJsonFrames} so far): ${JSON.stringify(text)}`);
+                            + `(${this.wsNonJsonFrames} so far)`);
                         return;
                     }
                     // An expired cloud token can arrive without a device header or action.
@@ -329,13 +328,11 @@ export default class WebSocketScheduler {
                         this.requireAuthRefresh(ws, "expired cloud token, rs0303");
                         return;
                     }
-                    this.log.debug(`[WebSocket] message (JSON): ${JSON.stringify(json)}`);
                     this.injector.onMessage(this.client, json);
                 });
 
                 ws.on("close", (code: number, reason: Buffer) => {
-                    const reasonText = reason?.toString("utf8") || "";
-                    this.log.warn(`[WebSocket] closed (code=${code}${reasonText ? `, reason=${reasonText}` : ""})`);
+                    this.log.warn(`[WebSocket] closed (code=${code})`);
                     if(this.ws === ws) {
                         this.ws = undefined;
                     }

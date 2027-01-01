@@ -173,7 +173,7 @@ export default class SmartELifeClient {
     // Some networks (notably IPv6-only/NAT64) can resolve this host to both IPv4 and IPv6,
     // while only one family is actually reachable. When we see low-level connect errors
     // (EHOSTUNREACH/ENETUNREACH/etc), retry once with the opposite IP family.
-    private static readonly HTTPS_AGENT_DEFAULT = new https.Agent({ keepAlive: true });
+    private static readonly HTTPS_AGENT_DEFAULT = new https.Agent({ keepAlive: true, rejectUnauthorized: true });
 
     private readonly httpBody: {[key: string]: string};
     private readonly httpHeaders: Record<string, string> = {
@@ -260,7 +260,8 @@ export default class SmartELifeClient {
     constructor(private readonly log: Logging | LoggerBase,
                 private readonly config: SmartELifeConfig,
                 private readonly push?: PushReceiver,
-                useWebSocket: boolean = true) {
+                useWebSocket: boolean = true,
+                private readonly dashboard: boolean = false) {
         this.httpBody = {
             "input_dv_make_info": "Apple",
             "input_dv_model_info": "iPhone18,4",
@@ -327,7 +328,7 @@ export default class SmartELifeClient {
                     // so the accessory does not mistake an idle status snapshot for an arrival.
                     deviceTypeString = "elevator";
                 } else {
-                    client.log.warn("Unexpected message format: %s", JSON.stringify(json));
+                    client.log.warn("Unexpected message format");
                     return;
                 }
                 const deviceType = deviceTypeString as DeviceType || DeviceType.UNKNOWN;
@@ -374,6 +375,20 @@ export default class SmartELifeClient {
             }
         });
     }
+
+    public static createForDashboard(log: LoggerBase, config: SmartELifeConfig) {
+        return new SmartELifeClient(log, config, undefined, false, true);
+    }
+
+    // Match the entire destination, including verb. No query strings or alternate ports.
+    private static readonly dashboardRoutes = new Set([
+        "POST https://smartelife.apt.co.kr/common/nativeToken.ajax",
+        "POST https://smartelife.apt.co.kr/login.ajax",
+        "POST https://smartelife.apt.co.kr/login/callWallpadAuth.ajax",
+        "POST https://smartelife.apt.co.kr/login/checkWallpadAuth.ajax",
+        "GET https://smartelife.apt.co.kr/main/home.do",
+        "POST https://smartelife.apt.co.kr/device/control/all.ajax",
+    ]);
 
     public static createForUI(log: Logging | LoggerBase, config: SmartELifeConfig) {
         return new SmartELifeClient(log, config, undefined, false);
@@ -484,6 +499,9 @@ export default class SmartELifeClient {
     }
 
     private async fetchWithJSessionId(url: string, options: any = {}): Promise<Response> {
+        if(this.dashboard && !SmartELifeClient.dashboardRoutes.has(options.method + " " + url)) {
+            throw new Error("Destination not permitted for dashboard");
+        }
         const doFetch = async (overrideFamily?: 4 | 6): Promise<Response> => {
             // Avoid mutating the caller's options object (especially across retries).
             const opts: any = { ...options };
@@ -498,25 +516,15 @@ export default class SmartELifeClient {
                 opts.family = overrideFamily;
             }
 
+            if(this.dashboard) {
+                opts.agent = SmartELifeClient.HTTPS_AGENT_DEFAULT;
+                opts.redirect = "error";
+                opts.timeout = 12000;
+                opts.size = 8 * 1024 * 1024;
+            }
             this.applySessionCookie(opts);
             const response = await fetch(url, opts);
             this.updateSessionCookieFromResponse(response);
-
-            // Debugging purpose.
-            let buf = `${opts.method} ${url}\n`;
-            const headers = opts.headers || {};
-            for(const headerKey in headers) {
-                buf += `${headerKey}: ${headers[headerKey]}\n`;
-            }
-            if(!!opts.body) {
-                try {
-                    const body = typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body;
-                    buf += `\n${JSON.stringify(body, null, 2)}`;
-                } catch {
-                    // Non-JSON or unparsable body; avoid throwing in debug logging.
-                }
-            }
-            this.log.debug(buf);
 
             return response;
         };
@@ -525,7 +533,7 @@ export default class SmartELifeClient {
             return await doFetch();
         } catch(e: any) {
             const { code, address, port, message } = SmartELifeClient.extractNetworkError(e);
-            if(!SmartELifeClient.isRetriableConnectError(code)) {
+            if(this.dashboard || !SmartELifeClient.isRetriableConnectError(code)) {
                 throw e;
             }
 
@@ -568,6 +576,8 @@ export default class SmartELifeClient {
         do {
             const opts: any = { ...baseOptions, headers: { ...baseHeaders } };
             if(needsRetry) {
+                // Do not replay commands or attempt another login after clearing the password.
+                if(this.dashboard) throw new Error("Smart eLife request failed");
                 if(numAttempts === 1) {
                     this.log.debug("Could not perform the request (seems token expiration). Retrying immediately.");
                 } else if(numAttempts <= 5) {
@@ -598,17 +608,16 @@ export default class SmartELifeClient {
 
             needsRetry = !response.ok || response.status !== 200 || text === "requireLoginForAjax" || text === "accountError2";
             if(needsRetry) {
-                this.log.debug(`[Error response] ${text}`);
+                this.log.debug("Smart eLife request failed (%d)", response.status);
             }
             numAttempts += 1;
         } while(needsRetry);
 
-        const json = Utils.parseJsonSafe(text);
-
-        // Debug purpose.
-        this.log.debug(`[Response from ${options.method} ${url}]\n${JSON.stringify(json)}`);
-
-        return json;
+        try {
+            return JSON.parse(text);
+        } catch {
+            throw new Error("Invalid Smart eLife JSON response");
+        }
     }
 
     private async fetchCSRFInplace() {
@@ -618,13 +627,13 @@ export default class SmartELifeClient {
             headers: this.httpHeaders,
         });
         if(!response.ok) {
-            this.log.error(`Could not fetch CSRF token: ${response.statusText}`);
+            this.log.error("Could not fetch CSRF token");
             return false;
         }
         const json = await response.json();
         const csrfToken = json["value"];
         if(!csrfToken) {
-            this.log.error(`No CSRF token in response: ${json}`);
+            this.log.error("Missing CSRF token");
             return false;
         }
         this.csrfToken = csrfToken;
@@ -634,6 +643,7 @@ export default class SmartELifeClient {
     private async getCsrfToken(refresh: boolean = false) {
         if(refresh || !this.csrfToken) {
             while(!(await this.fetchCSRFInplace()) && this.attemptsCsrfIssuing <= 10) {
+                if(this.dashboard) throw new Error("Could not issue CSRF token");
                 this.attemptsCsrfIssuing += 1;
             }
             this.attemptsCsrfIssuing = 0; // invalidate
@@ -667,7 +677,6 @@ export default class SmartELifeClient {
             case ClientResponseCode.SUCCESS: {
                 const homeList = response["homeList"] || [];
                 if(homeList.length > 0) {
-                    this.log.warn(`You may registered multiple homes. Requires to choose a home: ${JSON.stringify(homeList)}`);
                     return ClientResponseCode.INCOMPLETE_USER_INFO;
                 }
                 const responseCode = this.updateAuthorizationAndUserInfo(response);
@@ -680,14 +689,13 @@ export default class SmartELifeClient {
                     roomKey: response["roomkey"],
                     accessToken: "",
                 }
-                this.log.info(`Received user-key = ${this.wsCredentials.userKey}, room-key = ${this.wsCredentials.roomKey} prior to wallpad authorization.`);
 
                 // Ask for preparing the Wallpad authorization.
                 const success = await this.requestWallpadAuthorization();
                 if(!success) {
                     return ClientResponseCode.WALLPAD_AUTHORIZATION_PREPARATION_FAILED;
                 }
-                return ClientResponseCode.SUCCESS;
+                return ClientResponseCode.UNCERTIFIED_WALLPAD;
             }
         }
         this.log.warn("Unexpected client response code had been returned: %s", code);
@@ -780,9 +788,8 @@ export default class SmartELifeClient {
                 "input_wallpad_key": passcode,
             }),
         });
-        if(!response["result"]) {
-            this.log.warn("The error message returned: %s", response["errMsg"] || "");
-            return ClientResponseCode.parseResponseCode(response["errCode"]);
+        if(this.dashboard ? response["result"] !== true : !response["result"]) {
+            return ClientResponseCode.AUTHORIZATION_MISMATCH;
         }
         this.updateAuthorizationAndUserInfo(response);
         return ClientResponseCode.SUCCESS;
@@ -917,14 +924,13 @@ export default class SmartELifeClient {
             this.log("Configuring Push");
 
             this.push.onNotification((notification) => {
-                this.log.info(`[Push] onNotify (JSON): ${JSON.stringify(notification.message, null, 2)}`);
                 const message = notification.message;
                 const title = message.notification?.title;
                 const body = message.notification?.body;
 
                 const pushType = this.parsePushType(message.data, title, body);
                 if(pushType === PushType.UNKNOWN) {
-                    this.log.warn("Unexpected Push message (unknown payload): %s", JSON.stringify(message));
+                    this.log.warn("Unexpected Push message");
                     return;
                 }
 
@@ -1030,20 +1036,6 @@ export default class SmartELifeClient {
         });
 
         await this.resolveComplex();
-        if(this.complex) {
-            this.log(`Complex: ${this.complex.complexDisplayName}`);
-            const { dongs, ...redacted } = this.complex;
-            this.log.debug("JSON: %s", JSON.stringify(redacted));
-        }
-
-        if(this.userInfo) {
-            this.log(`User info: %s (%s-%s)`,
-                this.userInfo.username,
-                this.userInfo.apartment.building,
-                this.userInfo.apartment.unit);
-            this.log.debug("JSON: %s", JSON.stringify(this.userInfo));
-        }
-
         this.log.info(`Installed WallPad version is on CVNET ${this.config.wallpadVersion}.`);
 
         // Ahead of any device state, so vent accessories are registered with their mode
@@ -1616,6 +1608,7 @@ export default class SmartELifeClient {
         if(!this.userInfo) {
             throw new Error("`UserInfo` must be init prior to fetch complex info.");
         }
+        if(this.dashboard) throw new Error("Complex lookup is unavailable in dashboard mode");
         const complexes = await fetch(Utils.SMART_ELIFE_COMPLEX_URL)
             .then((response) => response.json())
             .then((json) => json as SmartELifeComplex[]);

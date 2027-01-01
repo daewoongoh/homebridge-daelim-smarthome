@@ -110,8 +110,6 @@ export default class SmartELifeUiServer extends AbstractUiProvider {
     async signIn(p: any) {
         const { username, password } = p;
 
-        this.log.info(`username: ${username}`);
-
         const uuid = Utils.sha256(Utils.generateUUID(username), "daelim");
 
         this.semaphore.createSemaphore();
