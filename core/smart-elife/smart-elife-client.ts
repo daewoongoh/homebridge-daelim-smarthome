@@ -407,6 +407,8 @@ export default class SmartELifeClient {
         "POST https://smartelife.apt.co.kr/device/control.ajax",
         "POST https://smartelife.apt.co.kr/common/data.ajax",
         "POST https://smartelife.apt.co.kr/controls/vent.do",
+        "GET https://smartelife.apt.co.kr/monitoring/energy.do",
+        "GET https://smartelife.apt.co.kr/monitoring/charge.do",
         "POST https://smartelife.apt.co.kr/monitoring/getAirList.ajax",
         "POST https://smartelife.apt.co.kr/common/updatePushToken.ajax",
         "POST https://smartelife.apt.co.kr/mypage/pushList.ajax",
@@ -1221,6 +1223,15 @@ export default class SmartELifeClient {
             "Authorization": `Bearer ${this.getAccessToken()}`,
             "dpk": this.getDevicePrimaryKey(),
         };
+    }
+
+    async dashboardUsagePage(key: "energy" | "charge") {
+        if(!this.dashboard || (key !== "energy" && key !== "charge")) throw new Error("Invalid page");
+        const response = await this.fetchWithJSessionId(this.baseUrl + "/monitoring/" + key + ".do", {
+            method: "GET", headers: await this.createDocumentHeaters(),
+        });
+        const html = await response.text();
+        return {status: response.status, html};
     }
 
     async parseWallPadVersion() {

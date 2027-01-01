@@ -26,7 +26,9 @@ function check(ok, msg) {
 }
 const { inventory, control, Lift } = require("./devices.cjs");
 const { Monitor } = require("./monitor.cjs");
+const { diagnose } = require("./energy.cjs");
 const monitorActions = [
+  "usage",
   "air",
   "visitors",
   "photo",
@@ -214,6 +216,7 @@ class Home {
           check(b.confirm === true, "연결 확인이 필요합니다.");
         await this.refresh();
         assertActive();
+        if (action === "usage") return diagnose(this.client);
         if (action === "air") await m.readAir(this.client);
         if (action === "pushStart") await m.enable(this.client);
         if (action === "visitors")

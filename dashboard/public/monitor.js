@@ -30,7 +30,9 @@ const sampleMonitor = {
     },
   ],
 };
+let usage = null;
 function resetMonitor() {
+  usage = null;
   visitorList = null;
   videoOpen = false;
   latestNotice = "";
@@ -96,7 +98,29 @@ function monitorPage() {
     )
     .join("");
   return (
-    '<div class="monitor"><article>' +
+    '<div class="monitor"><article class="usage">' +
+    head("zap", "에너지 · 관리비") +
+    "<p>서버가 보내는 화면에서 항목명과 숫자에 붙은 단위를 확인합니다.</p>" +
+    button("usage", "제공 항목 확인") +
+    (usage
+      ? "<small>" +
+        new Date(usage.time).toLocaleTimeString("ko-KR") +
+        " 조회</small>" +
+        usage.pages
+          .map(
+            (r, i) =>
+              "<section><strong>" +
+              (i ? "관리비" : "에너지 사용량") +
+              " · " +
+              esc(r.status) +
+              "</strong><small>" +
+              esc([...(r.labels || []), ...(r.units || [])].join(" · ")) +
+              "</small></section>",
+          )
+          .join("") +
+        "<small>앱에서 추가로 불러오는 값은 보이지 않을 수 있습니다. 수치가 있어도 실제 세대 검침값인지는 별도 확인이 필요합니다.</small>"
+      : "") +
+    "</article><article>" +
     head("video", "방문자 · 인터폰") +
     "<p>공동현관과 세대현관의 방문 사진을 확인합니다.</p>" +
     button("visitors", "방문 목록 조회") +
@@ -194,6 +218,14 @@ function handleMonitor(b) {
   const action = b.dataset.monitor;
   if (!action) return;
   const real = isLive();
+  if (action === "usage")
+    return run(async () => {
+      if (!real) return notify("내 집 연결 후 확인할 수 있습니다.");
+      usage = null;
+      render();
+      usage = await request("usage");
+      render();
+    });
   if (action === "air" || action === "door")
     run(async () => {
       if (real) state = await request(action === "air" ? "air" : "refresh");

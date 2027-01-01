@@ -8,6 +8,8 @@ const fetch = require("node-fetch");
 // No remote connection or actual account is used.
 const base = "https://smartelife.apt.co.kr";
 const routes = new Map([
+  ["/monitoring/energy.do", "GET"],
+  ["/monitoring/charge.do", "GET"],
   ["/monitoring/getAirList.ajax", "POST"],
   ["/common/updatePushToken.ajax", "POST"],
   ["/mypage/pushList.ajax", "POST"],
@@ -40,6 +42,14 @@ const mock = async (url, opts) => {
   assert.equal(opts.agent.options.rejectUnauthorized, true);
   const json = (data) => new fetch.Response(JSON.stringify(data));
   switch (path) {
+    case "/monitoring/energy.do":
+      return new fetch.Response(
+        "<h2>전기 사용량</h2><b>2,345.6</b> kWh<script>dummy-private</script>",
+      );
+    case "/monitoring/charge.do":
+      return new fetch.Response(
+        '<p>관리비</p><input type="hidden" value="dummy-private">',
+      );
     case "/monitoring/getAirList.ajax":
       return json({ data: { list: [{ temp: 22, humi: 53 }] } });
     case "/mypage/pushList.ajax":
@@ -157,7 +167,12 @@ test("dashboard accepts only exact routes and never logs payloads", async (t) =>
   assert.equal(review.phase, "review");
   assert.equal(h.config.password, "");
   const b = { revision: review.revision, ids: [0], on: true };
+  await assert.rejects(h.run("usage", b));
   await h.run("confirm", b);
+  const usage = await h.run("usage", b);
+  assert.deepEqual(usage.pages[0].units, ["kWh"]);
+  assert.equal(usage.pages[1].status, "항목명만 확인");
+  assert.doesNotMatch(JSON.stringify(usage), /dummy-private|2,345/);
   const view = await h.run("switch", b);
   assert.equal(view.lights[0].on, true);
   const vent = view.devices.find((d) => d.type === "vent");

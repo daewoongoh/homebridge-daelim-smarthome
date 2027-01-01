@@ -46,6 +46,7 @@
     "canvas": "3.2.1",
     "homebridge": "2.5.1",
     "lucide": "^1.98.0",
+    "parse5": "8.1.1",
     "rimraf": "6.1.7",
     "typescript": "6.0.3"
   },
